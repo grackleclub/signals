@@ -73,6 +73,14 @@ func consoleHandler(w io.Writer, level slog.Level, addSource bool, c Console) sl
 	case !rich:
 		w = &plainWriter{w}
 	}
+	expand := c.Layout.expand(rich)
+	if !expand {
+		// pterm wraps a long line to the terminal width (of stdout, 80 by
+		// fallback) no matter the sink, which would split a record across
+		// several journald entries. Rejoin those continuations so one record is
+		// one physical line.
+		w = &onelineWriter{w}
+	}
 	// Caller is not delegated to pterm's WithCaller: pterm walks the stack by a
 	// fixed offset, which our fanout/trace wrappers throw off. ptermHandler adds
 	// it from the record PC (the true call site) as a normal arg instead, so it
@@ -82,11 +90,6 @@ func consoleHandler(w io.Writer, level slog.Level, addSource bool, c Console) sl
 		WithLevel(ptermLevel(level)).
 		WithTime(c.Time.show(tty)).
 		WithTimeFormat(timeFormat)
-	expand := c.Layout.expand(rich)
-	if !expand {
-		// One line: a width nothing reaches, so args never break into the tree.
-		logger = logger.WithMaxWidth(noWrap)
-	}
 	h := &ptermHandler{logger: logger, expand: expand, caller: addSource}
 	if expand {
 		h.prefixWidth = prefixWidth(logger)
@@ -94,9 +97,22 @@ func consoleHandler(w io.Writer, level slog.Level, addSource bool, c Console) sl
 	return newTraceHandler(h)
 }
 
-// noWrap is a MaxWidth no rendered line reaches, so the one-line layout keeps
-// every arg inline instead of overflowing into the tree.
-const noWrap = 1 << 30
+// treeCont matches pterm's wrapped-continuation prefix: a newline, the pad, and
+// the tree glyph (├/└ for an arg, │ for a message wrap). pterm emits the glyph
+// and pad unstyled, so this holds whether or not the line is colored.
+var treeCont = regexp.MustCompile("\n[ \t]*[│├└][ \t]*")
+
+// onelineWriter rejoins pterm's wrapped continuations into a single line, so the
+// one-line layout stays one physical line (one journald entry) even when pterm
+// wraps a long record to the stdout terminal width.
+type onelineWriter struct{ w io.Writer }
+
+func (o *onelineWriter) Write(b []byte) (int, error) {
+	if _, err := o.w.Write(treeCont.ReplaceAll(b, []byte(" "))); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
 
 // prefixWidth is the display width pterm renders before the message: the 5-wide
 // level tag and its trailing space, plus the fixed-width timestamp and its
@@ -105,7 +121,8 @@ const noWrap = 1 << 30
 func prefixWidth(l *pterm.Logger) int {
 	w := 6 // "%-5s" level tag + trailing space
 	if l.ShowTime {
-		w += runewidth.StringWidth(time.Now().Format(l.TimeFormat)) + 1
+		// timeFormat is fixed-width, so measure it off the zero time.
+		w += runewidth.StringWidth(time.Time{}.Format(l.TimeFormat)) + 1
 	}
 	return w
 }
