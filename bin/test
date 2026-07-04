@@ -4,15 +4,7 @@
 #
 # One entry point for the whole TDD loop: stand up the otelcol-contrib
 # collector in Docker, run unit and integration tests against it, and eyeball
-# the pretty console output.
-#
-#   bin/test unit        run unit tests (no collector, no network)
-#   bin/test pretty      print the kitchen-sink pterm output (every level)
-#   bin/test up          start the collector, wait until healthy
-#   bin/test down        stop the collector, remove its output
-#   bin/test itest       run integration tests (auto-starts the collector)
-#   bin/test ci          up -> itest -> down (what CI runs)
-#   bin/test logs        tail the collector's received telemetry (debug exporter)
+# the pretty console output. Run without a command (or `help`) for usage.
 #
 set -euo pipefail
 
@@ -106,6 +98,20 @@ ci() {
 	itest
 }
 
+usage() {
+	cat <<'USAGE'
+bin/test — the signals test driver.
+
+  unit     run unit tests (no collector, no network)
+  pretty   print the kitchen-sink pterm output (every level)
+  up       start the collector, wait until healthy
+  down     stop the collector, remove its output
+  itest    run integration tests (auto-starts the collector)
+  ci       up -> itest -> down (what CI runs)
+  logs     tail the collector's received telemetry (debug exporter)
+USAGE
+}
+
 cmd="${1:-help}"
 shift || true
 case "$cmd" in
@@ -116,11 +122,10 @@ down) down ;;
 itest) itest "$@" ;;
 logs) logs ;;
 ci) ci ;;
-help | -h | --help)
-	sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
-	;;
+help | -h | --help) usage ;;
 *)
-	echo "error: unknown command '$cmd' (try: bin/test help)" >&2
+	echo "error: unknown command '$cmd'" >&2
+	usage >&2
 	exit 2
 	;;
 esac

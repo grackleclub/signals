@@ -60,9 +60,9 @@ func TestTraceHandler_NoSpan(t *testing.T) {
 // pterm's own bridge: open groups prefix their keys, and chained With accumulates
 // rather than dropping all but the last attr.
 func TestPtermHandler_GroupsAndAttrs(t *testing.T) {
-	pterm.DisableColor()
 	var buf bytes.Buffer
-	lg := pterm.DefaultLogger.WithWriter(&buf).WithLevel(pterm.LogLevelDebug).WithTime(false)
+	// Strip color per-writer rather than via the global pterm.DisableColor.
+	lg := pterm.DefaultLogger.WithWriter(&plainWriter{&buf}).WithLevel(pterm.LogLevelDebug).WithTime(false)
 	log := slog.New(&ptermHandler{logger: lg})
 
 	log.WithGroup("req").Info("grouped", "method", "GET")
