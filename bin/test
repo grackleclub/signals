@@ -8,7 +8,6 @@
 #
 #   bin/test unit        run unit tests (no collector, no network)
 #   bin/test pretty      print the kitchen-sink pterm output (every level)
-#   bin/test showcase    print every console feature (tables, trees, ...)
 #   bin/test up          start the collector, wait until healthy
 #   bin/test down        stop the collector, remove its output
 #   bin/test itest       run integration tests (auto-starts the collector)
@@ -87,11 +86,6 @@ pretty() {
 	done
 }
 
-showcase() {
-	echo "==> showcase: every console feature (examples.md), inspectable below"
-	SIGNALS_SHOWCASE=1 CLICOLOR_FORCE=1 go test -v -run TestShowcase ./...
-}
-
 itest() {
 	if ! curl -sf "$health" >/dev/null 2>&1; then
 		up
@@ -117,14 +111,13 @@ shift || true
 case "$cmd" in
 unit | test) unit "$@" ;;
 pretty) pretty "$@" ;;
-showcase) showcase "$@" ;;
 up) up ;;
 down) down ;;
 itest) itest "$@" ;;
 logs) logs ;;
 ci) ci ;;
 help | -h | --help)
-	sed -n '3,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+	sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 	;;
 *)
 	echo "error: unknown command '$cmd' (try: bin/test help)" >&2
