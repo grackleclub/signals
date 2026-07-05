@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mattn/go-runewidth"
@@ -73,6 +74,14 @@ func consoleHandler(w io.Writer, level slog.Level, addSource bool, c Console) sl
 	case !rich:
 		w = &plainWriter{w}
 	}
+	// Like color, the prefix-printer badges (pterm.Info/Warning/Error/... that a
+	// consumer prints directly) are a process-global we normalize for fleet-wide
+	// consistency: pterm ships them at ragged widths and verbose labels, so their
+	// background-colored blocks stagger. Give them short tags at one width, the
+	// way the logger's own %-5s level tags already line up. Guarded by a Once so
+	// the singletons are written just here on the first construction, not raced
+	// or rewritten on every consoleHandler call.
+	alignBadgesOnce.Do(alignPrefixBadges)
 	expand := c.Layout.expand(rich)
 	if !expand {
 		// pterm wraps a long line to the terminal width (of stdout, 80 by
@@ -125,6 +134,55 @@ func prefixWidth(l *pterm.Logger) int {
 		w += runewidth.StringWidth(time.Time{}.Format(l.TimeFormat)) + 1
 	}
 	return w
+}
+
+// alignBadgesOnce gates alignPrefixBadges so the process-global pterm printers
+// are mutated at most once per process, on the first Logger construction. This
+// avoids racing a concurrent pterm.Info.Println and re-doing the work on every
+// consoleHandler call.
+var alignBadgesOnce sync.Once
+
+// alignPrefixBadges normalizes pterm's global PrefixPrinter texts to short tags
+// at one display width, centered, so the background-colored badges a consumer
+// prints directly (pterm.Info.Println, pterm.Error.Println, ...) form an even
+// column. pterm's defaults are ragged and verbose — "INFO" is 4 wide, "SUCCESS"
+// and "WARNING" are 7 — so we relabel SUCCESS -> OK and WARNING -> WARN and pad
+// every tag to the widest (ERROR/FATAL/DEBUG, 5), which pterm then frames with a
+// space on each side. Setting each from a fixed base makes this idempotent. Its
+// printers are process-global singletons, so this holds for every consumer.
+func alignPrefixBadges() {
+	badges := []struct {
+		p     *pterm.PrefixPrinter
+		label string
+	}{
+		{&pterm.Info, "INFO"},
+		{&pterm.Warning, "WARN"},
+		{&pterm.Success, "OK"},
+		{&pterm.Error, "ERROR"},
+		{&pterm.Fatal, "FATAL"},
+		{&pterm.Debug, "DEBUG"},
+	}
+	width := 0
+	for _, b := range badges {
+		if w := runewidth.StringWidth(b.label); w > width {
+			width = w
+		}
+	}
+	for _, b := range badges {
+		b.p.Prefix.Text = centerPad(b.label, width)
+	}
+}
+
+// centerPad centers s in a field of the given display width, splitting an odd
+// remainder with the extra space on the right. A string already at or over the
+// width is returned unchanged.
+func centerPad(s string, width int) string {
+	pad := width - runewidth.StringWidth(s)
+	if pad <= 0 {
+		return s
+	}
+	left := pad / 2
+	return strings.Repeat(" ", left) + s + strings.Repeat(" ", pad-left)
 }
 
 // sgr matches ANSI SGR (color/style) escape sequences, the only control codes

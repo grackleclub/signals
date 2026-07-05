@@ -78,6 +78,13 @@ pretty() {
 	done
 }
 
+badges() {
+	echo "==> badges: the aligned pterm prefix printers (every level)"
+	# Force color: go test pipes the test's stderr, so pterm can't detect a TTY.
+	# -count=1 defeats the test cache so the badges actually re-print each run.
+	CLICOLOR_FORCE=1 go test -v -count=1 -run TestBadges ./...
+}
+
 itest() {
 	if ! curl -sf "$health" >/dev/null 2>&1; then
 		up
@@ -104,6 +111,7 @@ bin/test — the signals test driver.
 
   unit     run unit tests (no collector, no network)
   pretty   print the kitchen-sink pterm output (every level)
+  badges   print the aligned pterm prefix-printer badges (every level)
   up       start the collector, wait until healthy
   down     stop the collector, remove its output
   itest    run integration tests (auto-starts the collector)
@@ -117,6 +125,7 @@ shift || true
 case "$cmd" in
 unit | test) unit "$@" ;;
 pretty) pretty "$@" ;;
+badges) badges "$@" ;;
 up) up ;;
 down) down ;;
 itest) itest "$@" ;;
