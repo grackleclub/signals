@@ -75,9 +75,9 @@ func consoleHandler(w io.Writer, level slog.Level, addSource bool, c Console) sl
 	}
 	// Like color, the prefix-printer badges (pterm.Info/Warning/Error/... that a
 	// consumer prints directly) are a process-global we normalize for fleet-wide
-	// consistency: pterm ships them at mixed widths (INFO is 4, the rest 7) so
-	// their background-colored blocks stagger. Pad them to one width the way the
-	// logger's own %-5s level tags already line up.
+	// consistency: pterm ships them at ragged widths and verbose labels, so their
+	// background-colored blocks stagger. Give them short tags at one width, the
+	// way the logger's own %-5s level tags already line up.
 	alignPrefixBadges()
 	expand := c.Layout.expand(rich)
 	if !expand {
@@ -133,26 +133,34 @@ func prefixWidth(l *pterm.Logger) int {
 	return w
 }
 
-// alignPrefixBadges pads pterm's global PrefixPrinter texts to a single display
-// width, centered, so the background-colored badges a consumer prints directly
-// (pterm.Info.Println, pterm.Error.Println, ...) form an even column. pterm's
-// defaults are ragged — "INFO" is 4 wide, " ERROR "/"WARNING"/... are 7 — which
-// stutters against the logger's already-uniform level tags. Widening to the
-// max keeps every existing badge and only grows the short ones. pterm's
+// alignPrefixBadges normalizes pterm's global PrefixPrinter texts to short tags
+// at one display width, centered, so the background-colored badges a consumer
+// prints directly (pterm.Info.Println, pterm.Error.Println, ...) form an even
+// column. pterm's defaults are ragged and verbose — "INFO" is 4 wide, "SUCCESS"
+// and "WARNING" are 7 — so we relabel SUCCESS -> OK and WARNING -> WARN and pad
+// every tag to the widest (ERROR/FATAL/DEBUG, 5), which pterm then frames with a
+// space on each side. Setting each from a fixed base makes this idempotent. Its
 // printers are process-global singletons, so this holds for every consumer.
 func alignPrefixBadges() {
-	badges := []*pterm.PrefixPrinter{
-		&pterm.Info, &pterm.Warning, &pterm.Success,
-		&pterm.Error, &pterm.Fatal, &pterm.Debug,
+	badges := []struct {
+		p     *pterm.PrefixPrinter
+		label string
+	}{
+		{&pterm.Info, "INFO"},
+		{&pterm.Warning, "WARN"},
+		{&pterm.Success, "OK"},
+		{&pterm.Error, "ERROR"},
+		{&pterm.Fatal, "FATAL"},
+		{&pterm.Debug, "DEBUG"},
 	}
 	width := 0
 	for _, b := range badges {
-		if w := runewidth.StringWidth(b.Prefix.Text); w > width {
+		if w := runewidth.StringWidth(b.label); w > width {
 			width = w
 		}
 	}
 	for _, b := range badges {
-		b.Prefix.Text = centerPad(strings.TrimSpace(b.Prefix.Text), width)
+		b.p.Prefix.Text = centerPad(b.label, width)
 	}
 }
 

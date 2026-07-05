@@ -3,11 +3,13 @@ package signals_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"testing"
 
 	"github.com/grackleclub/signals"
+	"github.com/pterm/pterm"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -62,6 +64,63 @@ func TestPretty(t *testing.T) {
 
 	// A child logger with bound attributes, no ctx (uncorrelated on purpose).
 	log.With("component", "demo").Warn("uncorrelated: no ctx, no trace_id")
+}
+
+// TestBadges prints the six aligned pterm prefix printers — the badges a
+// consumer prints directly via pterm.Info.Println and friends — so their
+// normalized widths are inspectable:
+//
+//	./bin/test badges
+//
+// Logger() aligns the badges (SUCCESS->OK, WARNING->WARN, padded to one width)
+// as a side effect; this just exercises each printer. Like TestPretty it is an
+// eyeball test, not a golden assertion.
+func TestBadges(t *testing.T) {
+	if signals.Logger(signals.Config{StderrLevel: slog.LevelDebug}, nil) == nil {
+		t.Fatal("Logger returned nil")
+	}
+	pterm.Info.Println("info message")
+	pterm.Warning.Println("warning message")
+	pterm.Success.Println("success message")
+	pterm.Error.Println("error message")
+	pterm.Fatal.WithFatal(false).Println("fatal message")
+	pterm.Debug.WithDebugger(false).Println("debug message")
+
+	// The six defaults draw from only Bg{Cyan, Yellow, Green, LightRed,
+	// LightRed, Gray} — Error and Fatal share LightRed, Debug reuses Gray. This
+	// palette prints every named pterm background (fg picked for contrast) so
+	// alternatives are eyeballable. pterm also does truecolor via NewRGBStyle.
+	t.Log("palette: named background colors")
+	for _, s := range []struct {
+		name   string
+		fg, bg pterm.Color
+	}{
+		{"black", pterm.FgLightWhite, pterm.BgBlack},
+		{"red", pterm.FgLightWhite, pterm.BgRed},
+		{"green", pterm.FgBlack, pterm.BgGreen},
+		{"yellow", pterm.FgBlack, pterm.BgYellow},
+		{"blue", pterm.FgLightWhite, pterm.BgBlue},
+		{"magenta", pterm.FgLightWhite, pterm.BgMagenta},
+		{"cyan", pterm.FgBlack, pterm.BgCyan},
+		{"white", pterm.FgBlack, pterm.BgWhite},
+		{"lightRed", pterm.FgBlack, pterm.BgLightRed},
+		{"lightGreen", pterm.FgBlack, pterm.BgLightGreen},
+		{"lightYellow", pterm.FgBlack, pterm.BgLightYellow},
+		{"lightBlue", pterm.FgBlack, pterm.BgLightBlue},
+		{"lightMagenta", pterm.FgBlack, pterm.BgLightMagenta},
+		{"lightCyan", pterm.FgBlack, pterm.BgLightCyan},
+		{"lightWhite", pterm.FgBlack, pterm.BgLightWhite},
+		{"darkGray", pterm.FgLightWhite, pterm.BgDarkGray},
+	} {
+		badge := pterm.PrefixPrinter{
+			MessageStyle: pterm.NewStyle(pterm.FgDefault),
+			Prefix: pterm.Prefix{
+				Style: pterm.NewStyle(s.fg, s.bg),
+				Text:  fmt.Sprintf("%-12s", s.name),
+			},
+		}
+		badge.Println(s.name)
+	}
 }
 
 // prettyTime reads SIGNALS_PRETTY_TIME so the harness can force the timestamp
