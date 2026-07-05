@@ -73,6 +73,12 @@ func consoleHandler(w io.Writer, level slog.Level, addSource bool, c Console) sl
 	case !rich:
 		w = &plainWriter{w}
 	}
+	// Like color, the prefix-printer badges (pterm.Info/Warning/Error/... that a
+	// consumer prints directly) are a process-global we normalize for fleet-wide
+	// consistency: pterm ships them at mixed widths (INFO is 4, the rest 7) so
+	// their background-colored blocks stagger. Pad them to one width the way the
+	// logger's own %-5s level tags already line up.
+	alignPrefixBadges()
 	expand := c.Layout.expand(rich)
 	if !expand {
 		// pterm wraps a long line to the terminal width (of stdout, 80 by
@@ -125,6 +131,41 @@ func prefixWidth(l *pterm.Logger) int {
 		w += runewidth.StringWidth(time.Time{}.Format(l.TimeFormat)) + 1
 	}
 	return w
+}
+
+// alignPrefixBadges pads pterm's global PrefixPrinter texts to a single display
+// width, centered, so the background-colored badges a consumer prints directly
+// (pterm.Info.Println, pterm.Error.Println, ...) form an even column. pterm's
+// defaults are ragged — "INFO" is 4 wide, " ERROR "/"WARNING"/... are 7 — which
+// stutters against the logger's already-uniform level tags. Widening to the
+// max keeps every existing badge and only grows the short ones. pterm's
+// printers are process-global singletons, so this holds for every consumer.
+func alignPrefixBadges() {
+	badges := []*pterm.PrefixPrinter{
+		&pterm.Info, &pterm.Warning, &pterm.Success,
+		&pterm.Error, &pterm.Fatal, &pterm.Debug,
+	}
+	width := 0
+	for _, b := range badges {
+		if w := runewidth.StringWidth(b.Prefix.Text); w > width {
+			width = w
+		}
+	}
+	for _, b := range badges {
+		b.Prefix.Text = centerPad(strings.TrimSpace(b.Prefix.Text), width)
+	}
+}
+
+// centerPad centers s in a field of the given display width, splitting an odd
+// remainder with the extra space on the right. A string already at or over the
+// width is returned unchanged.
+func centerPad(s string, width int) string {
+	pad := width - runewidth.StringWidth(s)
+	if pad <= 0 {
+		return s
+	}
+	left := pad / 2
+	return strings.Repeat(" ", left) + s + strings.Repeat(" ", pad-left)
 }
 
 // sgr matches ANSI SGR (color/style) escape sequences, the only control codes
