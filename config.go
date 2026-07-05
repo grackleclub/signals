@@ -36,7 +36,8 @@ type Config struct {
 	// StderrLevel is the threshold for the pterm console (stderr) sink only. The
 	// OTLP sink intentionally exports every level — SigNoz is the source of
 	// truth and filters there. Default INFO; the DEBUG env var lifts it to
-	// DEBUG + source.
+	// DEBUG + source. A level above Error (slog.LevelError+1) disables the
+	// console sink entirely, for callers that render their own output.
 	StderrLevel slog.Level
 
 	// DisableRuntimeMetrics turns off the bundled Go runtime metrics (GC,
