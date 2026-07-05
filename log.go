@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mattn/go-runewidth"
@@ -77,8 +78,10 @@ func consoleHandler(w io.Writer, level slog.Level, addSource bool, c Console) sl
 	// consumer prints directly) are a process-global we normalize for fleet-wide
 	// consistency: pterm ships them at ragged widths and verbose labels, so their
 	// background-colored blocks stagger. Give them short tags at one width, the
-	// way the logger's own %-5s level tags already line up.
-	alignPrefixBadges()
+	// way the logger's own %-5s level tags already line up. Guarded by a Once so
+	// the singletons are written just here on the first construction, not raced
+	// or rewritten on every consoleHandler call.
+	alignBadgesOnce.Do(alignPrefixBadges)
 	expand := c.Layout.expand(rich)
 	if !expand {
 		// pterm wraps a long line to the terminal width (of stdout, 80 by
@@ -132,6 +135,12 @@ func prefixWidth(l *pterm.Logger) int {
 	}
 	return w
 }
+
+// alignBadgesOnce gates alignPrefixBadges so the process-global pterm printers
+// are mutated at most once per process, on the first Logger construction. This
+// avoids racing a concurrent pterm.Info.Println and re-doing the work on every
+// consoleHandler call.
+var alignBadgesOnce sync.Once
 
 // alignPrefixBadges normalizes pterm's global PrefixPrinter texts to short tags
 // at one display width, centered, so the background-colored badges a consumer
