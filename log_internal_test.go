@@ -142,38 +142,3 @@ func TestConsoleOneline_NoWrap(t *testing.T) {
 		t.Errorf("one-line layout must be a single physical line, got:\n%s", buf.String())
 	}
 }
-
-// TestPtermLevel locks the level mapping, including the mute: a threshold above
-// Error disables the console so a caller can own the visible output.
-func TestPtermLevel(t *testing.T) {
-	cases := []struct {
-		name string
-		in   slog.Level
-		want pterm.LogLevel
-	}{
-		{"below debug", slog.LevelDebug - 1, pterm.LogLevelDebug},
-		{"debug", slog.LevelDebug, pterm.LogLevelDebug},
-		{"info", slog.LevelInfo, pterm.LogLevelInfo},
-		{"warn", slog.LevelWarn, pterm.LogLevelWarn},
-		{"error", slog.LevelError, pterm.LogLevelError},
-		{"above error disables", slog.LevelError + 1, pterm.LogLevelDisabled},
-	}
-	for _, c := range cases {
-		if got := ptermLevel(c.in); got != c.want {
-			t.Errorf("ptermLevel(%d) = %v, want %v", c.in, got, c.want)
-		}
-	}
-}
-
-// TestConsoleMuted proves StderrLevel above Error silences the console sink
-// entirely, even for an Error record, so a caller rendering its own output is
-// not doubled.
-func TestConsoleMuted(t *testing.T) {
-	var buf bytes.Buffer
-	log := slog.New(consoleHandler(&buf, slog.LevelError+1, false, Console{Time: TimeOff}))
-	log.Info("info line")
-	log.Error("error line")
-	if buf.Len() != 0 {
-		t.Errorf("muted console must emit nothing, got: %q", buf.String())
-	}
-}

@@ -372,10 +372,7 @@ func appendArg(args []any, prefix string, a slog.Attr) []any {
 }
 
 // ptermLevel maps an slog threshold onto pterm's coarser level enum, rounding a
-// custom level down to the nearest standard severity. A threshold above Error
-// disables the console entirely, so a caller that renders its own output (e.g.
-// pterm feedback lines) can mute this sink with StderrLevel: slog.LevelError+1
-// while OTLP still ships every level.
+// custom level down to the nearest standard severity.
 func ptermLevel(l slog.Level) pterm.LogLevel {
 	switch {
 	case l <= slog.LevelDebug:
@@ -384,10 +381,8 @@ func ptermLevel(l slog.Level) pterm.LogLevel {
 		return pterm.LogLevelInfo
 	case l < slog.LevelError:
 		return pterm.LogLevelWarn
-	case l <= slog.LevelError:
-		return pterm.LogLevelError
 	default:
-		return pterm.LogLevelDisabled
+		return pterm.LogLevelError
 	}
 }
 
