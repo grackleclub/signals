@@ -6,10 +6,12 @@ on:
   pull_request:
     types: [closed]
     branches: [main]
-  push:
-    tags:
-      'v*'
-
+  workflow_dispatch:
+    inputs:
+      minor:
+        description: bump minor instead of patch
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,17 +22,19 @@ concurrency:
 
 jobs:
   release:
-    if: github.event.pull_request.merged == true
+    if: >-
+      github.event.pull_request.merged == true ||
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.ref }}
+          ref: ${{ github.event.pull_request.base.ref || github.ref_name }}
           fetch-depth: 0
           fetch-tags: true
 
       - name: bump and tag
         env:
-          MINOR: ${{ contains(github.event.pull_request.labels.*.name, 'minor') }}
+          MINOR: ${{ contains(github.event.pull_request.labels.*.name, 'minor') || inputs.minor }}
           GH_TOKEN: ${{ github.token }}
         run: ./bin/release
