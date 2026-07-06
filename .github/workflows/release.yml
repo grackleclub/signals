@@ -3,10 +3,13 @@ name: release
 # On a merged PR into main, tag the next semver release. Patch by default;
 # add the `minor` label to the PR to bump the minor version instead.
 on:
-  workflow_dispatch:
   pull_request:
     types: [closed]
     branches: [main]
+  push:
+    tags:
+      'v*'
+
 
 permissions:
   contents: write
