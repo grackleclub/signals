@@ -33,6 +33,16 @@ type Config struct {
 	// over OTEL_EXPORTER_OTLP_HEADERS. Defaults to OTLP_INGEST_TOKEN.
 	Token string
 
+	// TraceFile writes every span to a JSON Lines file, alongside any OTLP sink
+	// rather than instead of it, and installs traces on its own when no OTLP
+	// endpoint is configured. Defaults to OTEL_TRACE_FILE_PATH. The file is
+	// opened for append, so a restart does not eat the previous run.
+	//
+	// A debug aid, not a second source of truth: each line is the SDK's own span
+	// shape, not OTLP JSON, so it does not match what the collector's file
+	// exporter writes. An unopenable path fails Setup.
+	TraceFile string
+
 	// StderrLevel is the threshold for the pterm console (stderr) sink only. The
 	// OTLP sink intentionally exports every level — SigNoz is the source of
 	// truth and filters there. Default INFO; the DEBUG env var lifts it to
@@ -145,6 +155,9 @@ func (c Config) resolved() Config {
 	if c.Token == "" {
 		c.Token = os.Getenv("OTLP_INGEST_TOKEN")
 	}
+	if c.TraceFile == "" {
+		c.TraceFile = os.Getenv("OTEL_TRACE_FILE_PATH")
+	}
 	return c
 }
 
@@ -166,6 +179,13 @@ func (c Config) otlpEnabled() bool {
 		}
 	}
 	return false
+}
+
+// tracesEnabled reports whether any trace destination is configured. The file
+// stands on its own: with a TraceFile and no OTLP endpoint, traces still
+// install (metrics and logs do not — neither has anywhere to go).
+func (c Config) tracesEnabled() bool {
+	return c.otlpEnabled() || c.TraceFile != ""
 }
 
 // levelSource resolves the console threshold and source toggle. The DEBUG env

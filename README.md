@@ -71,6 +71,7 @@ Every field falls back to `OTEL_*` env, then a default.
 | `Version` | `service.version` | none |
 | `Endpoint` | OTLP/HTTP URL | `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | `Token` | bearer auth, merged over `OTEL_EXPORTER_OTLP_HEADERS` | `OTLP_INGEST_TOKEN` |
+| `TraceFile` | write spans to a JSON Lines file, with or without OTLP | `OTEL_TRACE_FILE_PATH`, then off |
 | `StderrLevel` | console threshold | INFO |
 | `DisableRuntimeMetrics` | drop Go runtime metrics | false |
 | `Console` | pterm console tuning (time, caller, layout) | time auto (on when captured); tree on tty/GitHub, else one line |
@@ -84,7 +85,8 @@ The console is a [pterm](https://github.com/pterm/pterm) logger, so anything in 
 | logs | two sinks: pterm console (pretty, `StderrLevel`-gated, `NO_COLOR` aware) and OTLP |
 | correlation | a log with a span's context carries `trace_id`/`span_id`; console shows a short `trace_id` |
 | levels | console honors `StderrLevel`; OTLP ships every level, filter in SigNoz |
-| graceful off | no endpoint configured: console only, no error |
+| graceful off | no endpoint and no `TraceFile` configured: console only, no error |
+| trace file | `TraceFile` appends one JSON object per span, the SDK's span shape rather than OTLP JSON; a debug aid, and it installs traces even with no endpoint |
 | traces | `ParentBased(AlwaysSample)`, override via `OTEL_TRACES_SAMPLER`; tail-sample at the collector |
 | metrics | periodic OTLP reader plus Go runtime metrics; host metrics are the collector's |
 
