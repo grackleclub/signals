@@ -128,6 +128,23 @@ type Console struct {
 	// output such as journald, where a multi-line record fragments into
 	// separate entries.
 	Layout Layout
+
+	// Spans prints each finished span to the console, styled like a log line:
+	// the span name as the message, then duration, ids, status, and the span's
+	// attributes. A dev switch — it installs traces even with no OTLP endpoint,
+	// and prints synchronously as each span ends. Off by default.
+	Spans bool
+
+	// Metrics prints each exported data point to the console, one record per
+	// point, on a short interval (consoleMetricInterval). Like Spans, it
+	// installs metrics with no OTLP endpoint. Off by default.
+	Metrics bool
+
+	// RuntimeMetrics includes the Go runtime instrumentation in what Metrics
+	// prints. Off by default: it is dozens of series per export, enough to
+	// drown a terminal. Independent of DisableRuntimeMetrics, which governs
+	// collection itself — runtime metrics still reach OTLP when collected.
+	RuntimeMetrics bool
 }
 
 // resolved fills empty fields from the standard OTEL_* env vars and defaults.
@@ -166,6 +183,30 @@ func (c Config) otlpEnabled() bool {
 		}
 	}
 	return false
+}
+
+// tracesEnabled reports whether traces have anywhere to go: an OTLP endpoint,
+// the console, or both.
+func (c Config) tracesEnabled() bool {
+	return c.otlpEnabled() || c.Console.Spans
+}
+
+// metricsEnabled reports whether metrics have anywhere to go. Logs need no such
+// helper: the console logger is always installed, so OTLP is their only
+// question.
+func (c Config) metricsEnabled() bool {
+	return c.otlpEnabled() || c.Console.Metrics
+}
+
+// runtimeMetricsEnabled reports whether to collect the Go runtime instruments
+// at all. DisableRuntimeMetrics still turns them off outright; beyond that they
+// are collected only when something consumes them, so a dev running
+// console-only metrics does not pay to gather series nobody prints.
+func (c Config) runtimeMetricsEnabled() bool {
+	if c.DisableRuntimeMetrics {
+		return false
+	}
+	return c.otlpEnabled() || c.Console.RuntimeMetrics
 }
 
 // levelSource resolves the console threshold and source toggle. The DEBUG env
