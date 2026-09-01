@@ -73,7 +73,7 @@ Every field falls back to `OTEL_*` env, then a default.
 | `Token` | bearer auth, merged over `OTEL_EXPORTER_OTLP_HEADERS` | `OTLP_INGEST_TOKEN` |
 | `StderrLevel` | console threshold | INFO |
 | `DisableRuntimeMetrics` | drop Go runtime metrics | false |
-| `Console` | pterm console tuning (time, caller, layout) | time auto (on when captured); tree on tty/GitHub, else one line |
+| `Console` | pterm console tuning (time, caller, layout, spans, metrics) | time auto (on when captured); tree on tty/GitHub, else one line; spans and metrics off |
 
 The console is a [pterm](https://github.com/pterm/pterm) logger, so anything in the build that imports `pterm` directly (tables, spinners, boxes) shares signals' styling with no extra wiring. See [examples.md](examples.md).
 
@@ -84,9 +84,11 @@ The console is a [pterm](https://github.com/pterm/pterm) logger, so anything in 
 | logs | two sinks: pterm console (pretty, `StderrLevel`-gated, `NO_COLOR` aware) and OTLP |
 | correlation | a log with a span's context carries `trace_id`/`span_id`; console shows a short `trace_id` |
 | levels | console honors `StderrLevel`; OTLP ships every level, filter in SigNoz |
-| graceful off | no endpoint configured: console only, no error |
+| graceful off | no endpoint and no console spans/metrics: logs only, no error |
 | traces | `ParentBased(AlwaysSample)`, override via `OTEL_TRACES_SAMPLER`; tail-sample at the collector |
 | metrics | periodic OTLP reader plus Go runtime metrics; host metrics are the collector's |
+| console spans | `Console.Spans` prints each finished span like a log line, synchronously; installs traces with no endpoint |
+| console metrics | `Console.Metrics` prints each data point every 10s; Go runtime series are excluded unless `Console.RuntimeMetrics` |
 
 ## test
 

@@ -12,6 +12,10 @@
 // construction. With no OTLP endpoint configured, signals degrades to a
 // console-only logger — no exporters, no error ("graceful off").
 //
+// For dev, Console.Spans and Console.Metrics render traces and metrics on the
+// console in the same pterm styling as the logs, with or without an endpoint.
+// Production leaves both off and ships all three signals over OTLP.
+//
 // The console sink is a pterm logger. Because pterm is a process-global
 // singleton, the styling signals sets is shared by any pterm component a
 // consumer prints directly (tables, spinners, boxes), so they match the logs
@@ -29,6 +33,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel"
@@ -53,8 +58,10 @@ const scopeName = "github.com/grackleclub/signals"
 // / otel.Meter(scope).
 //
 // With no OTLP endpoint resolved (Config.Endpoint and the OTEL_* env vars all
-// empty), Setup degrades to a console-only logger: no exporters, no error
-// ("graceful off").
+// empty) and no console rendering asked for, Setup degrades to a console-only
+// logger: no providers, no error ("graceful off"). Console.Spans and
+// Console.Metrics each install their own provider without an endpoint; logs
+// reach OTLP only.
 func Setup(ctx context.Context, cfg Config) (
 	shutdown func(context.Context) error,
 	logger *slog.Logger,
@@ -84,8 +91,8 @@ func Setup(ctx context.Context, cfg Config) (
 		return errors.Join(errs...)
 	}
 
-	// Graceful off: nothing configured => console only, no exporters.
-	if !cfg.otlpEnabled() {
+	// Graceful off: nothing configured => console logs only, no providers.
+	if !cfg.tracesEnabled() && !cfg.metricsEnabled() {
 		return shutdown, Logger(cfg, nil), nil
 	}
 
@@ -94,29 +101,44 @@ func Setup(ctx context.Context, cfg Config) (
 		return nil, nil, fmt.Errorf("signals setup: %w", err)
 	}
 
+	// The console exporters write through their own console-only logger, never
+	// the fanout: routing them through the OTLP log sink would ship every span
+	// and data point to SigNoz a second time, as logs.
+	console := Logger(cfg, nil)
+
 	// On any failure past here, flush/close what's already installed before
 	// returning — a failed Setup must not leak exporters or batch goroutines.
-	tp, err := tracerProvider(ctx, oc, res)
-	if err != nil {
-		_ = shutdown(ctx)
-		return nil, nil, fmt.Errorf("signals setup traces: %w", err)
-	}
-	otel.SetTracerProvider(tp)
-	closers = append(closers, tp.Shutdown)
-
-	mp, err := meterProvider(ctx, oc, res)
-	if err != nil {
-		_ = shutdown(ctx)
-		return nil, nil, fmt.Errorf("signals setup metrics: %w", err)
-	}
-	otel.SetMeterProvider(mp)
-	closers = append(closers, mp.Shutdown)
-
-	if !cfg.DisableRuntimeMetrics {
-		if err := runtime.Start(runtime.WithMeterProvider(mp)); err != nil {
+	if cfg.tracesEnabled() {
+		tp, err := tracerProvider(ctx, cfg, oc, res, console)
+		if err != nil {
 			_ = shutdown(ctx)
-			return nil, nil, fmt.Errorf("signals setup runtime metrics: %w", err)
+			return nil, nil, fmt.Errorf("signals setup traces: %w", err)
 		}
+		otel.SetTracerProvider(tp)
+		closers = append(closers, tp.Shutdown)
+	}
+
+	if cfg.metricsEnabled() {
+		mp, err := meterProvider(ctx, cfg, oc, res, console)
+		if err != nil {
+			_ = shutdown(ctx)
+			return nil, nil, fmt.Errorf("signals setup metrics: %w", err)
+		}
+		otel.SetMeterProvider(mp)
+		closers = append(closers, mp.Shutdown)
+
+		if cfg.runtimeMetricsEnabled() {
+			if err := runtime.Start(runtime.WithMeterProvider(mp)); err != nil {
+				_ = shutdown(ctx)
+				return nil, nil, fmt.Errorf("signals setup runtime metrics: %w", err)
+			}
+		}
+	}
+
+	// Logs have no console-only mode to install: the console logger is always
+	// built. Without an endpoint there is nothing more to do.
+	if !cfg.otlpEnabled() {
+		return shutdown, console, nil
 	}
 
 	lp, err := loggerProvider(ctx, oc, res)
@@ -130,57 +152,96 @@ func Setup(ctx context.Context, cfg Config) (
 	return shutdown, Logger(cfg, lp), nil
 }
 
-// tracerProvider builds the OTLP/HTTP TracerProvider. The default sampler is
-// ParentBased(AlwaysSample) — overridable via OTEL_TRACES_SAMPLER — so the
-// SigNoz ingester sees complete traces to tail-sample.
-func tracerProvider(ctx context.Context, oc otlpConfig, res *resource.Resource) (*sdktrace.TracerProvider, error) {
-	var opts []otlptracehttp.Option
-	if oc.host != "" {
-		opts = append(opts, otlptracehttp.WithEndpoint(oc.host))
-		if oc.insecure {
-			opts = append(opts, otlptracehttp.WithInsecure())
+// tracerProvider builds the TracerProvider over whatever is configured: OTLP
+// batched, the console synchronously (Console.Spans), or both. The default
+// sampler is ParentBased(AlwaysSample) — overridable via OTEL_TRACES_SAMPLER —
+// so the SigNoz ingester sees complete traces to tail-sample.
+func tracerProvider(
+	ctx context.Context,
+	cfg Config,
+	oc otlpConfig,
+	res *resource.Resource,
+	console *slog.Logger,
+) (*sdktrace.TracerProvider, error) {
+	tpOpts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res)}
+
+	if cfg.otlpEnabled() {
+		var opts []otlptracehttp.Option
+		if oc.host != "" {
+			opts = append(opts, otlptracehttp.WithEndpoint(oc.host))
+			if oc.insecure {
+				opts = append(opts, otlptracehttp.WithInsecure())
+			}
+			if oc.path != "" {
+				opts = append(opts, otlptracehttp.WithURLPath(oc.path))
+			}
 		}
-		if oc.path != "" {
-			opts = append(opts, otlptracehttp.WithURLPath(oc.path))
+		if len(oc.headers) > 0 {
+			opts = append(opts, otlptracehttp.WithHeaders(oc.headers))
 		}
+		exp, err := otlptracehttp.New(ctx, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("otlp trace exporter: %w", err)
+		}
+		tpOpts = append(tpOpts, sdktrace.WithBatcher(exp))
 	}
-	if len(oc.headers) > 0 {
-		opts = append(opts, otlptracehttp.WithHeaders(oc.headers))
+
+	if cfg.Console.Spans {
+		// A syncer, not a batcher: the line belongs on screen when the span
+		// ends, in the order a dev watched it happen.
+		tpOpts = append(tpOpts, sdktrace.WithSyncer(&spanConsole{log: console}))
 	}
-	exp, err := otlptracehttp.New(ctx, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("otlp trace exporter: %w", err)
-	}
-	return sdktrace.NewTracerProvider(
-		sdktrace.WithResource(res),
-		sdktrace.WithBatcher(exp),
-	), nil
+
+	return sdktrace.NewTracerProvider(tpOpts...), nil
 }
 
-// meterProvider builds the OTLP/HTTP MeterProvider with a periodic reader (the
-// SDK default interval, overridable via OTEL_METRIC_EXPORT_INTERVAL).
-func meterProvider(ctx context.Context, oc otlpConfig, res *resource.Resource) (*sdkmetric.MeterProvider, error) {
-	var opts []otlpmetrichttp.Option
-	if oc.host != "" {
-		opts = append(opts, otlpmetrichttp.WithEndpoint(oc.host))
-		if oc.insecure {
-			opts = append(opts, otlpmetrichttp.WithInsecure())
+// consoleMetricInterval is how often Console.Metrics prints. The SDK's own
+// default (60s, OTEL_METRIC_EXPORT_INTERVAL) is right for an ingester and far
+// too slow for someone watching a terminal.
+const consoleMetricInterval = 10 * time.Second
+
+// meterProvider builds the MeterProvider with a reader per destination: OTLP on
+// the SDK default interval (overridable via OTEL_METRIC_EXPORT_INTERVAL), and
+// the console on consoleMetricInterval.
+func meterProvider(
+	ctx context.Context,
+	cfg Config,
+	oc otlpConfig,
+	res *resource.Resource,
+	console *slog.Logger,
+) (*sdkmetric.MeterProvider, error) {
+	mpOpts := []sdkmetric.Option{sdkmetric.WithResource(res)}
+
+	if cfg.otlpEnabled() {
+		var opts []otlpmetrichttp.Option
+		if oc.host != "" {
+			opts = append(opts, otlpmetrichttp.WithEndpoint(oc.host))
+			if oc.insecure {
+				opts = append(opts, otlpmetrichttp.WithInsecure())
+			}
+			if oc.path != "" {
+				opts = append(opts, otlpmetrichttp.WithURLPath(oc.path))
+			}
 		}
-		if oc.path != "" {
-			opts = append(opts, otlpmetrichttp.WithURLPath(oc.path))
+		if len(oc.headers) > 0 {
+			opts = append(opts, otlpmetrichttp.WithHeaders(oc.headers))
 		}
+		exp, err := otlpmetrichttp.New(ctx, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("otlp metric exporter: %w", err)
+		}
+		mpOpts = append(mpOpts, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)))
 	}
-	if len(oc.headers) > 0 {
-		opts = append(opts, otlpmetrichttp.WithHeaders(oc.headers))
+
+	if cfg.Console.Metrics {
+		exp := &metricConsole{log: console, runtime: cfg.Console.RuntimeMetrics}
+		mpOpts = append(mpOpts, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(
+			exp,
+			sdkmetric.WithInterval(consoleMetricInterval),
+		)))
 	}
-	exp, err := otlpmetrichttp.New(ctx, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("otlp metric exporter: %w", err)
-	}
-	return sdkmetric.NewMeterProvider(
-		sdkmetric.WithResource(res),
-		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)),
-	), nil
+
+	return sdkmetric.NewMeterProvider(mpOpts...), nil
 }
 
 // otlpConfig is the OTLP/HTTP transport resolved once from Config and shared by
